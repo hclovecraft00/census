@@ -209,6 +209,16 @@ function analyse(src, label) {
       disp: [q.L, q.a, q.b], phase: 'green', t: 0, dur: Infinity, delay: 0, from: null, node: null
     };
   });
+  // Spread the voices across the headphones: keep their left-to-right order from the photo,
+  // but use the full width instead of bunching in the middle.
+  if (voices.length > 1) {
+    const xs = voices.map(v => v.pan), lo = Math.min(...xs), hi = Math.max(...xs);
+    voices.map((v, i) => i).sort((a, b) => xs[a] - xs[b]).forEach((vi, rank) => {
+      const byRank = rank / (voices.length - 1) * 2 - 1;
+      const byPos = hi - lo > 0.05 ? (xs[vi] - lo) / (hi - lo) * 2 - 1 : byRank;
+      voices[vi].pan = 0.9 * (0.5 * byRank + 0.5 * byPos);
+    });
+  }
   const comp = { sky: nSky / N, brown: nBrown / N, texture: tex / Math.max(1, N - h) };
   comp.open = clamp(comp.sky / 0.25, 0, 1);               // sky: open and breezy vs closed and echoey
   comp.busy = clamp((comp.texture - 0.03) / 0.06, 0, 1);  // texture: how often the shimmer glints
@@ -289,7 +299,7 @@ function buildDecay() {
 /* ---------- each green's clock ----------
    A green holds, then its decay runs: over that time its pixels die one by one
    and regrow. Each green has its own clock, so there is no season. */
-let playing = false, speed = 1;
+let playing = false, speed = 3; // the whole rot cycle runs three times faster than the sketch
 let R = Math.random;
 function setPhase(v, p) {
   v.phase = p; v.t = 0;
@@ -368,7 +378,7 @@ function initAudio() {
   speaker = actx.createGain(); comp.connect(speaker); speaker.connect(actx.destination);
   recDest = actx.createMediaStreamDestination(); comp.connect(recDest);
   verb = makeVerb(actx); verbWet = actx.createGain(); verbWet.gain.value = 0.45; verb.connect(verbWet); verbWet.connect(master);
-  bus = actx.createGain(); bus.gain.value = 0.7; bus.connect(master); bus.connect(verb);
+  bus = actx.createGain(); bus.gain.value = 0.5; bus.connect(master); bus.connect(verb);
   noiseBuf = makeNoise(actx);
   noiseSrc = actx.createBufferSource(); noiseSrc.buffer = noiseBuf; noiseSrc.loop = true; noiseSrc.start();
   buildForest();
@@ -438,25 +448,31 @@ function buildVoices() {
     const g1 = actx.createGain(), g2 = actx.createGain(), g3 = actx.createGain();
     const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
     const vg = actx.createGain(); vg.gain.value = 0;
-    const breath = actx.createGain(); breath.gain.value = 0.75;
-    const lfo = actx.createOscillator(); lfo.frequency.value = 0.04 + Math.random() * 0.1;
-    const lg = actx.createGain(); lg.gain.value = 0.25; lfo.connect(lg); lg.connect(breath.gain);
+    // Each voice swells and fades on its own slow clock, deeply enough that the chord keeps changing shape.
+    const breath = actx.createGain(); breath.gain.value = 0.6;
+    const lfo = actx.createOscillator(); lfo.frequency.value = 0.02 + Math.random() * 0.12;
+    const lg = actx.createGain(); lg.gain.value = 0.4; lfo.connect(lg); lg.connect(breath.gain);
+    // Its tone slowly brightens and darkens, and it drifts a little left and right.
+    const wander = actx.createOscillator(); wander.frequency.value = 0.015 + Math.random() * 0.05;
+    const wg = actx.createGain(); wg.gain.value = v.cut * 0.2; wander.connect(wg); wg.connect(lp.frequency);
     const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3;
     const hg = actx.createGain(); hg.gain.value = 0;
     const pan = actx.createStereoPanner(); pan.pan.value = v.pan;
+    const drift = actx.createOscillator(); drift.frequency.value = 0.01 + Math.random() * 0.03;
+    const dg = actx.createGain(); dg.gain.value = 0.2; drift.connect(dg); dg.connect(pan.pan);
     [o1, o2, o3].forEach(o => { o.frequency.value = v.f0; });
     o1.detune.value = v.detune; o2.detune.value = v.detune;
     o1.connect(g1); o2.connect(g2); o3.connect(g3); g1.connect(lp); g2.connect(lp); g3.connect(lp);
     lp.connect(vg); vg.connect(breath); breath.connect(pan); pan.connect(bus);
     noiseSrc.connect(bp); bp.connect(hg); hg.connect(pan);
-    [o1, o2, o3, lfo].forEach(o => o.start());
-    v.node = { o1, o2, o3, g1, g2, g3, lp, vg, bp, hg, lfo, pan };
+    [o1, o2, o3, lfo, wander, drift].forEach(o => o.start());
+    v.node = { o1, o2, o3, g1, g2, g3, lp, vg, bp, hg, lfo, wander, drift, pan };
   });
 }
 function teardown(n) {
   const t = actx.currentTime;
   n.vg.gain.setTargetAtTime(0, t, 0.2); n.hg.gain.setTargetAtTime(0, t, 0.2);
-  setTimeout(() => { [n.o1, n.o2, n.o3, n.lfo].forEach(o => { try { o.stop(); } catch (e) {} }); try { noiseSrc.disconnect(n.bp); } catch (e) {} n.pan.disconnect(); }, 1200);
+  setTimeout(() => { [n.o1, n.o2, n.o3, n.lfo, n.wander, n.drift].forEach(o => { try { o.stop(); } catch (e) {} }); try { noiseSrc.disconnect(n.bp); } catch (e) {} n.pan.disconnect(); }, 1200);
 }
 function updateAudio() {
   const t = actx.currentTime, tc = 0.4;
