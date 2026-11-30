@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Upload a photo. Its greens are counted, then rot pixel by pixel into a slowly decaying drone.">
+<title>Census</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=Archivo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one black screen. Before a photo, the title and a single call to action, centred.
+   After, the photo alone, centred and contained. About sits quietly top right. Single dark look by choice. */
+:root{
+  --ground:#000;
+  --bone:#e7e2d4;
+  --mute:#8f968a;
+  --faint:#5d6359;
+  --display:"IM Fell English","Iowan Old Style",Georgia,serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--ground);color:var(--bone);font-family:var(--display);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+button:focus-visible{outline:1px solid var(--bone);outline-offset:6px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.screen{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+  padding-block:max(64px,calc(env(safe-area-inset-top,0px) + 48px)) max(64px,calc(env(safe-area-inset-bottom,0px) + 48px));
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  transition:opacity 1.2s ease}
+.screen[hidden]{display:none}
+
+.bar{position:fixed;top:0;left:0;right:0;z-index:2;display:flex;justify-content:space-between;align-items:baseline;gap:16px;
+  padding-top:calc(env(safe-area-inset-top,0px) + 16px);
+  padding-left:max(20px,calc(env(safe-area-inset-left,0px) + 20px));padding-right:max(20px,calc(env(safe-area-inset-right,0px) + 20px));
+  pointer-events:none}
+.bar > *{pointer-events:auto}
+h1{font-weight:400;font-size:clamp(1.5rem,2.6vw,2rem);line-height:1;margin:0}
+h1[hidden]{display:block;visibility:hidden}
+.link{font-size:15px;color:var(--faint);transition:color .2s}
+.link:hover,.link:focus-visible{color:var(--bone)}
+.cta{font-size:clamp(1.15rem,2.4vw,1.4rem);border-bottom:1px solid var(--mute);padding-bottom:2px;transition:border-color .2s}
+.cta:hover{border-color:var(--bone)}
+
+#photo{display:block;max-width:100%;max-height:100%;width:auto;height:auto}
+.dragging .screen{box-shadow:inset 0 0 0 1px var(--faint)}
+
+.corner{position:fixed;font-size:15px;color:var(--faint);transition:color .2s,opacity .6s}
+.corner:hover,.corner:focus-visible{color:var(--bone)}
+
+.tools{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);display:flex;justify-content:center;gap:28px;
+  font-size:15px;opacity:0;transition:opacity .6s}
+.tools.show,.tools:focus-within{opacity:1}
+.tools button{color:var(--faint);font-style:italic}
+.tools button:hover,.tools button:focus-visible{color:var(--bone)}
+.tools[hidden]{display:none}
+
+#note{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 56px);margin:0;text-align:center;font-style:italic;font-size:15px;color:var(--mute);
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));pointer-events:none}
+
+.about{position:fixed;inset:0;z-index:3;background:var(--ground);overflow:auto;
+  padding-block:max(72px,calc(env(safe-area-inset-top,0px) + 56px)) 64px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.about[hidden]{display:none}
+.about-body{max-width:62ch;margin:0 auto;font-size:18px;line-height:1.6}
+#aboutClose{top:calc(env(safe-area-inset-top,0px) + 18px);right:max(20px,calc(env(safe-area-inset-right,0px) + 20px))}
+
+@media (prefers-reduced-motion:reduce){.screen,.corner,.link,.tools,.cta{transition:none}}
+</style>
+
+<header class="bar">
+  <h1 id="title">Census</h1>
+  <button class="link" id="aboutBtn" type="button">About</button>
+</header>
+
+<main class="screen" id="landing">
+  <button class="cta" id="choose" type="button">Upload a photo</button>
+</main>
+
+<main class="screen" id="stage" hidden>
+  <canvas id="photo" width="960" height="720" aria-label="Your photo, slowly rotting"></canvas>
+</main>
+
+<input class="vh" type="file" id="file" accept="image/jpeg,image/png,image/webp" tabindex="-1" aria-hidden="true">
+<div class="tools" id="tools" hidden>
+  <button type="button" id="newPhoto">new photo</button>
+  <button type="button" id="mute" aria-pressed="false">sound off</button>
+</div>
+<p id="note" aria-live="polite"></p>
+
+<div class="about" id="about" role="dialog" aria-label="About" hidden>
+  <button class="corner" id="aboutClose" type="button">Close</button>
+  <div class="about-body">
+    <!-- About text: Harper will write this. -->
+  </div>
+</div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+
+/* ---------- colour maths (OKLab) ---------- */
+const LIN = new Float32Array(256);
+for (let i = 0; i < 256; i++) { const c = i / 255; LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+const ENC = new Uint8ClampedArray(4096);
+for (let i = 0; i < 4096; i++) { const x = i / 4095; ENC[i] = Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055)); }
+const enc = x => ENC[x <= 0 ? 0 : x >= 1 ? 4095 : (x * 4095 + 0.5) | 0];
+function lin2lab(r, g, b) {
+  const l = Math.cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b);
+  const m = Math.cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b);
+  const s = Math.cbrt(0.0883024619*r + 0.2817188376*g + 0.6299787005*b);
+  return [0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+          1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+          0.0259040371*l + 0.7827717662*m - 0.8086757660*s];
+}
+function lab2lin(L, a, b) {
+  let l = L + 0.3963377774*a + 0.2158037573*b, m = L - 0.1055613458*a - 0.0638541728*b, s = L - 0.0894841775*a - 1.2914855480*b;
+  l = l*l*l; m = m*m*m; s = s*s*s;
+  return [4.0767416621*l - 3.3077115913*m + 0.2309699292*s,
+         -1.2684380046*l + 2.6097574011*m - 0.3413193965*s,
+         -0.0041960863*l - 0.7034186147*m + 1.7076147010*s];
+}
+const lch2lab = (L, C, h) => { const r = h * Math.PI / 180; return [L, C * Math.cos(r), C * Math.sin(r)]; };
+const labCss = (L, a, b) => { const c = lab2lin(L, a, b); return `rgb(${enc(c[0])},${enc(c[1])},${enc(c[2])})`; };
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerp3 = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], q[2], t)];
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/* ---------- sample forest (generated) ---------- */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+/* ---------- census ---------- */
+const WORK = 960, MAXV = 16;
+const photo = $('#photo'), pctx = photo.getContext('2d', { willReadFrequently: true });
+let S = null;
+
+function analyse(src, label) {
+  const k = WORK / Math.max(src.width, src.height);
+  const w = Math.max(1, Math.round(src.width * k)), h = Math.max(1, Math.round(src.height * k));
+  photo.width = w; photo.height = h;
+  pctx.drawImage(src, 0, 0, w, h);
+  const out = pctx.getImageData(0, 0, w, h), d = out.data, N = w * h;
+  const lab = new Float32Array(N * 3), green = [];
+  const bins = new Map();
+  let nSky = 0, nBrown = 0, tex = 0, hash = 2166136261;
+  for (let i = 0; i < N; i++) {
+    const p = lin2lab(LIN[d[i*4]], LIN[d[i*4+1]], LIN[d[i*4+2]]);
+    lab[i*3] = p[0]; lab[i*3+1] = p[1]; lab[i*3+2] = p[2];
+    const C = Math.hypot(p[1], p[2]); let hh = Math.atan2(p[2], p[1]) * 180 / Math.PI; if (hh < 0) hh += 360;
+    // composition of the whole photo (shapes the forest, never gets a voice)
+    if (hh >= 200 && hh <= 290 && p[0] > 0.55 && C > 0.03) nSky++;
+    if (hh >= 40 && hh < 95 && C >= 0.04 && p[0] > 0.2 && p[0] < 0.8) nBrown++;
+    if (i % w) tex += Math.abs(p[0] - lab[(i - 1) * 3]);
+    hash = Math.imul(hash ^ d[i*4] ^ (d[i*4+1] << 8) ^ (d[i*4+2] << 16), 16777619);
+    if (hh >= 95 && hh <= 185 && C >= 0.025 && p[0] >= 0.08 && p[0] <= 0.97) {
+      green.push(i);
+      const key = ((p[0] / 0.04) | 0) * 100000 + ((C / 0.02) | 0) * 1000 + ((hh / 6) | 0);
+      let b = bins.get(key);
+      if (!b) { b = { n: 0, L: 0, a: 0, b: 0 }; bins.set(key, b); }
+      b.n++; b.L += p[0]; b.a += p[1]; b.b += p[2];
+    }
+  }
+  const gN = green.length, min = Math.max(3, gN * 0.0005);
+  const counted = [...bins.values()].filter(b => b.n >= min).map(b => ({ n: b.n, L: b.L / b.n, a: b.a / b.n, b: b.b / b.n }));
+  counted.sort((p, q) => q.n - p.n);
+  const nV = clamp(Math.round(2 + Math.sqrt(counted.length) * 0.9), 4, MAXV);
+  const picks = [];
+  for (const b of counted) {
+    if (picks.length >= nV) break;
+    if (picks.every(p => Math.hypot(p.L - b.L, p.a - b.a, p.b - b.b) > 0.04)) picks.push(b);
+  }
+  const assign = new Int8Array(N).fill(-1);
+  const cnt = new Float64Array(picks.length), sx = new Float64Array(picks.length);
+  for (const i of green) {
+    let best = -1, bd = 1e9;
+    for (let v = 0; v < picks.length; v++) {
+      const q = picks[v], dd = (lab[i*3]-q.L)**2 + (lab[i*3+1]-q.a)**2 + (lab[i*3+2]-q.b)**2;
+      if (dd < bd) { bd = dd; best = v; }
+    }
+    assign[i] = best; cnt[best]++; sx[best] += i % w;
+  }
+  let sumSq = 0; for (let v = 0; v < picks.length; v++) sumSq += Math.sqrt(cnt[v] / Math.max(1, gN));
+  // The photo's fingerprint: its darkest green anchors the lowest pitch,
+  // its overall hue and darkness set how high the whole drone sits.
+  let Lmin = picks.length ? Infinity : 0.2, Lmax = 0, hx = 0, hy = 0;
+  picks.forEach((q, v) => {
+    Lmin = Math.min(Lmin, q.L); Lmax = Math.max(Lmax, q.L);
+    const C = Math.hypot(q.a, q.b) || 1; hx += q.a / C * cnt[v]; hy += q.b / C * cnt[v];
+  });
+  let avgH = Math.atan2(hy, hx) * 180 / Math.PI; if (avgH < 0) avgH += 360;
+  const hueShift = clamp((135 - avgH) / 30, -1, 1) * 6;
+  const lightShift = (Lmin - 0.2) * 12;
+  const base = clamp(110 * Math.pow(2, (hueShift + lightShift) / 12), 70, 240);
+  const SEMIS_PER_L = 40;
+  const voices = picks.map((q, v) => {
+    const C0 = Math.hypot(q.a, q.b); let h0 = Math.atan2(q.b, q.a) * 180 / Math.PI; if (h0 < 0) h0 += 360;
+    const semis = (q.L - Lmin) * SEMIS_PER_L + clamp((h0 - avgH) * 0.06, -0.6, 0.6);
+    const n = clamp(C0 / 0.18, 0, 1), share = cnt[v] / Math.max(1, gN);
+    return {
+      L0: q.L, C0, h0, lab0: [q.L, q.a, q.b], share,
+      f0: base * Math.pow(2, semis / 12), detune: 0,
+      n, cut: 250 + n * 2600,
+      w: sumSq ? 0.2 * Math.sqrt(share) / sumSq : 0,
+      pan: cnt[v] ? clamp((sx[v] / cnt[v] / w) * 2 - 1, -1, 1) * 0.8 : 0,
+      disp: [q.L, q.a, q.b], phase: 'green', t: 0, dur: Infinity, delay: 0, from: null, node: null
+    };
+  });
+  const comp = { sky: nSky / N, brown: nBrown / N, texture: tex / Math.max(1, N - h) };
+  comp.open = clamp(comp.sky / 0.25, 0, 1);               // sky: open and breezy vs closed and echoey
+  comp.busy = clamp((comp.texture - 0.03) / 0.06, 0, 1);  // texture: how often the shimmer glints
+  comp.decay = clamp(comp.brown / 0.06, 0, 0.8);          // browns and yellows: how much starts already rotting
+  R = mulberry32(hash >>> 0);                             // same photo, same timeline
+  S = { w, h, lab, green: Int32Array.from(green), assign, out, voices, counted, gN, N, comp };
+  buildDecay(); initStates(); renderImage();
+  if (actx) { buildVoices(); buildForest(); }
+}
+
+/* ---------- pixel decay ----------
+   Every green pixel steps through these stages on its own, at a time set by
+   where it sits (rot spreads from a few spots) plus some randomness (speckle). */
+const EDGES = [0.14, 0.28, 0.42, 0.58, 0.70, 0.84, 1.0];
+// How a voice sounds when all its pixels sit in one stage; real sound is the mix.
+const STAGE_SOUND = [
+  { pm: 0,     partner: 0,    cut: 1,    g: 1,    hiss: 0,    saw: 1 },   // green
+  { pm: -1,    partner: 0.25, cut: 0.8,  g: 0.9,  hiss: 0.06, saw: 1 },   // yellowing
+  { pm: -3,    partner: 0.6,  cut: 0.5,  g: 0.7,  hiss: 0.18, saw: 1 },   // browning
+  { pm: -4.5,  partner: 0.9,  cut: 0.25, g: 0.45, hiss: 0.3,  saw: 1 },   // blackening
+  { pm: -5,    partner: 1,    cut: 0.15, g: 0.05, hiss: 0.12, saw: 1 },   // dead
+  { pm: 12,    partner: 0,    cut: 2.5,  g: 0.85, hiss: 0,    saw: 0 },   // flush (an octave up, clean)
+  { pm: 6,     partner: 0,    cut: 1.7,  g: 0.95, hiss: 0,    saw: 0.5 }, // greening
+  { pm: 0,     partner: 0,    cut: 1,    g: 1,    hiss: 0,    saw: 1 }    // green again
+];
+const lch2rgb = (L, C, h) => { const r = h * Math.PI / 180, c = lab2lin(L, C * Math.cos(r), C * Math.sin(r)); return [enc(c[0]), enc(c[1]), enc(c[2])]; };
+
+function buildDecay() {
+  const { w, h, green, lab } = S, gN = green.length;
+  S.orig = new Uint8ClampedArray(S.out.data);
+  S.off = new Float32Array(gN);
+  S.layers = [0, 1, 2, 3, 4, 5].map(() => new Uint8ClampedArray(gN * 3));
+  if (!gN) return;
+  // Rot spreads through a coarse grid with random step costs, so fronts are ragged.
+  const gw = Math.max(1, Math.ceil(w / 4)), gh = Math.max(1, Math.ceil(h / 4)), GN = gw * gh;
+  const dist = new Float64Array(GN).fill(Infinity), cost = new Float64Array(GN), heap = [];
+  for (let i = 0; i < GN; i++) cost[i] = 0.2 + Math.pow(R(), 3) * 3;
+  const push = (i, dd) => { heap.push([dd, i]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+  const pop = () => { const top = heap[0], lastItem = heap.pop(); if (heap.length) { heap[0] = lastItem; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+  const nSeeds = 4 + Math.floor(R() * 4);
+  for (let s = 0; s < nSeeds; s++) {
+    const i = green[(R() * gN) | 0], gi = Math.min(gh - 1, ((i / w) | 0) >> 2) * gw + Math.min(gw - 1, (i % w) >> 2);
+    dist[gi] = 0; push(gi, 0);
+  }
+  while (heap.length) {
+    const [dd, i] = pop(); if (dd > dist[i]) continue;
+    const x0 = i % gw, y0 = (i / gw) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x1 = x0 + dx, y1 = y0 + dy; if (x1 < 0 || y1 < 0 || x1 >= gw || y1 >= gh) continue;
+      const j = y1 * gw + x1, nd = dd + cost[j];
+      if (nd < dist[j]) { dist[j] = nd; push(j, nd); }
+    }
+  }
+  let maxD = 0; for (let i = 0; i < GN; i++) if (dist[i] > maxD) maxD = dist[i];
+  const sample = (x, y) => {
+    const fx = clamp(x / 4 - 0.5, 0, gw - 1), fy = clamp(y / 4 - 0.5, 0, gh - 1);
+    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
+    return lerp(lerp(dist[y0 * gw + x0], dist[y0 * gw + x1], tx), lerp(dist[y1 * gw + x0], dist[y1 * gw + x1], tx), ty);
+  };
+  for (let k = 0; k < gN; k++) {
+    const i = green[k], x = i % w, y = (i / w) | 0;
+    // Between spread and speckle: mostly where the front is, partly random.
+    S.off[k] = 0.5 * (0.7 * sample(x, y) / (maxD || 1) + 0.3 * R());
+    const L = lab[i * 3], A = lab[i * 3 + 1], B = lab[i * 3 + 2];
+    const C = Math.hypot(A, B); let hh = Math.atan2(B, A) * 180 / Math.PI; if (hh < 0) hh += 360;
+    const cols = [
+      lch2rgb(Math.min(0.85, L + 0.08), Math.max(C, 0.12), 100),   // yellowing
+      lch2rgb(0.36, 0.07, 62),                                     // browning
+      lch2rgb(0.16, 0.02, 62),                                     // blackening
+      lch2rgb(0.08, 0, 0),                                         // dead
+      lch2rgb(0.62, 0.1, 28),                                      // flush
+      lch2rgb((0.62 + L) / 2, (0.1 + C) / 2, (28 + hh) / 2)        // greening
+    ];
+    for (let s = 0; s < 6; s++) { const q = cols[s], Lr = S.layers[s]; Lr[k * 3] = q[0]; Lr[k * 3 + 1] = q[1]; Lr[k * 3 + 2] = q[2]; }
+  }
+}
+
+/* ---------- each green's clock ----------
+   A green holds, then its decay runs: over that time its pixels die one by one
+   and regrow. Each green has its own clock, so there is no season. */
+let playing = false, speed = 1;
+let R = Math.random;
+function setPhase(v, p) {
+  v.phase = p; v.t = 0;
+  v.dur = p === 'green' ? 15 + R() * 45 : 55 + R() * 35;
+}
+function initStates() {
+  if (!S) return;
+  S.voices.forEach(v => {
+    if (R() < S.comp.decay) { setPhase(v, 'decay'); v.t = R() * 0.6; }
+    else { setPhase(v, 'green'); v.dur = 2 + R() * 35; }
+    v.hist = [1, 0, 0, 0, 0, 0, 0, 0]; v.avg = null;
+  });
+}
+function step(v, dt) {
+  v.t += dt / v.dur;
+  if (v.t >= 1) setPhase(v, v.phase === 'green' ? 'decay' : 'green');
+}
+// The sound of a voice is the mix of its pixels' stages.
+function soundOf(v) {
+  const o = { pm: 0, partner: 0, cut: 0, g: 0, hiss: 0, saw: 0 };
+  v.hist.forEach((f, s) => { if (!f) return; const q = STAGE_SOUND[s]; for (const key in o) o[key] += q[key] * f; });
+  o.pm = Math.pow(2, o.pm / 12);
+  return o;
+}
+const health = v => v.hist[0] + v.hist[7] + 0.5 * v.hist[6];
+
+/* ---------- image re-render ---------- */
+function renderImage() {
+  const { out, orig, green, assign, voices, off, layers } = S, d = out.data, nV = voices.length;
+  const U = voices.map(v => v.phase === 'decay' ? v.t : -9);
+  const hist = new Float64Array(nV * 8), cnts = new Float64Array(nV);
+  for (let k = 0; k < green.length; k++) {
+    const i = green[k], v = assign[i]; if (v < 0) continue;
+    const q = (U[v] - off[k]) * 2;
+    // Each pixel blends smoothly from one stage colour into the next (0 and 7 are its original colour).
+    let s = 0, f = 0, stage = 0;
+    if (q >= 0 && q < 1) {
+      for (let e = 0; e < 7; e++) if (q < EDGES[e]) { const lo = e ? EDGES[e - 1] : 0; s = e; f = (q - lo) / (EDGES[e] - lo); break; }
+      stage = f < 0.5 ? s : s + 1;
+    }
+    let r = orig[i * 4], g = orig[i * 4 + 1], b = orig[i * 4 + 2];
+    if (stage || f) {
+      let r0 = r, g0 = g, b0 = b, r1 = r, g1 = g, b1 = b;
+      if (s > 0) { const A = layers[s - 1]; r0 = A[k * 3]; g0 = A[k * 3 + 1]; b0 = A[k * 3 + 2]; }
+      if (s + 1 < 7) { const B = layers[s]; r1 = B[k * 3]; g1 = B[k * 3 + 1]; b1 = B[k * 3 + 2]; }
+      r = r0 + (r1 - r0) * f; g = g0 + (g1 - g0) * f; b = b0 + (b1 - b0) * f;
+    }
+    d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b;
+    hist[v * 8 + stage]++; cnts[v]++;
+  }
+  voices.forEach((v, j) => {
+    const c = cnts[j] || 1;
+    v.hist = Array.from(hist.subarray(j * 8, j * 8 + 8), x => x / c);
+  });
+  pctx.putImageData(out, 0, 0);
+}
+/* ---------- audio ---------- */
+let actx = null, master, bus, verb, verbWet, forest, noiseBuf, noiseSrc, shimmerLevel;
+let forestNodes = [], forestFed = [];
+function makeNoise(ctx) {
+  const b = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), ch = b.getChannelData(0);
+  for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+  return b;
+}
+function makeVerb(ctx) {
+  const len = ctx.sampleRate * 3.2, b = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) { const ch = b.getChannelData(c); for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+  const cv = ctx.createConvolver(); cv.buffer = b; return cv;
+}
+function initAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  actx = new AC();
+  const comp = actx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4;
+  master = actx.createGain(); master.gain.value = 0; master.connect(comp); comp.connect(actx.destination);
+  verb = makeVerb(actx); verbWet = actx.createGain(); verbWet.gain.value = 0.45; verb.connect(verbWet); verbWet.connect(master);
+  bus = actx.createGain(); bus.gain.value = 0.7; bus.connect(master); bus.connect(verb);
+  noiseBuf = makeNoise(actx);
+  noiseSrc = actx.createBufferSource(); noiseSrc.buffer = noiseBuf; noiseSrc.loop = true; noiseSrc.start();
+  buildForest();
+  buildVoices();
+}
+// The forest is rebuilt for every photo, from that photo's composition.
+function buildForest() {
+  if (!forest) {
+    forest = actx.createGain(); forest.gain.value = 0.5; forest.connect(master);
+    const fv = actx.createGain(); fv.gain.value = 0.5; forest.connect(fv); fv.connect(verb);
+    startShimmer();
+  }
+  if (!S) return; // sound can start before the first photo arrives
+  forestFed.forEach(n => { try { noiseSrc.disconnect(n); } catch (e) {} });
+  forestNodes.forEach(n => { try { if (n.stop) n.stop(); } catch (e) {} try { n.disconnect(); } catch (e) {} });
+  forestNodes = []; forestFed = [];
+  const c = S.comp, t = actx.currentTime, FR = mulberry32((S.counted.length * 7919 + Math.round(c.texture * 1e6)) >>> 0);
+  const keep = (...ns) => { forestNodes.push(...ns); return ns[0]; };
+
+  // Echo: no sky means closed in, so more echo. Open sky means drier and breezier.
+  verbWet.gain.setTargetAtTime(lerp(0.65, 0.15, c.open), t, 1);
+  const air = keep(actx.createBiquadFilter()); air.type = 'lowpass'; air.frequency.value = lerp(450, 1800, c.open);
+  const airG = keep(actx.createGain()); airG.gain.value = lerp(0.025, 0.08, c.open);
+  const gust = keep(actx.createOscillator()); gust.frequency.value = 0.05 + FR() * 0.06;
+  const gustG = keep(actx.createGain()); gustG.gain.value = 0.05 * c.open;
+  gust.connect(gustG); gustG.connect(airG.gain); gust.start();
+  noiseSrc.connect(air); forestFed.push(air); air.connect(airG); airG.connect(forest);
+
+  // Shimmer level: set in updateAudio from the census and how many greens are alive.
+  shimmerLevel = keep(actx.createGain()); shimmerLevel.gain.value = 0; shimmerLevel.connect(forest);
+}
+
+// Shimmer: soft, scattered glints of the drone's own pitches (two to four times higher),
+// arriving in irregular gusts. Only living greens glint, so it thins as greens rot.
+function startShimmer() {
+  let gustLevel = 0.5;
+  const grain = () => {
+    let wait = 400;
+    if (playing && S && S.voices.length && shimmerLevel) {
+      gustLevel = clamp(gustLevel + (Math.random() - 0.5) * 0.25, 0.05, 1);
+      const alive = S.voices.filter(v => health(v) > 0.3);
+      if (alive.length) {
+        let r = Math.random() * alive.reduce((s, v) => s + v.share * health(v), 0), v = alive[0];
+        for (const a of alive) { r -= a.share * health(a); if (r <= 0) { v = a; break; } }
+        const mults = [2, 3, 4].filter(m => v.f0 * m <= 1600);
+        const f = v.f0 * (mults.length ? mults[(Math.random() * mults.length) | 0] : 1) * Math.pow(2, (Math.random() - 0.5) * 20 / 1200);
+        const t = actx.currentTime, atk = 0.03 + Math.random() * 0.08, dec = 0.6 + Math.random() * 1.6;
+        const o = actx.createOscillator(), g = actx.createGain(), p = actx.createStereoPanner();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + atk); g.gain.exponentialRampToValueAtTime(0.0001, t + atk + dec);
+        p.pan.value = clamp(v.pan + (Math.random() - 0.5) * 0.6, -1, 1);
+        o.connect(g); g.connect(p); p.connect(shimmerLevel); o.start(t); o.stop(t + atk + dec + 0.05);
+      }
+      const rate = (0.4 + 2.6 * S.comp.busy) * gustLevel;
+      wait = -Math.log(1 - Math.random()) * 1000 / Math.max(0.05, rate);
+    }
+    setTimeout(grain, Math.min(wait, 6000));
+  };
+  grain();
+}
+function buildVoices() {
+  if (!actx || !S) return;
+  for (const v of S.voices) if (v.node) teardown(v.node);
+  S.voices.forEach(v => {
+    const o1 = actx.createOscillator(), o2 = actx.createOscillator(), o3 = actx.createOscillator();
+    o1.type = 'sine'; o2.type = 'sawtooth'; o3.type = 'sawtooth';
+    const g1 = actx.createGain(), g2 = actx.createGain(), g3 = actx.createGain();
+    const lp = actx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7;
+    const vg = actx.createGain(); vg.gain.value = 0;
+    const breath = actx.createGain(); breath.gain.value = 0.75;
+    const lfo = actx.createOscillator(); lfo.frequency.value = 0.04 + Math.random() * 0.1;
+    const lg = actx.createGain(); lg.gain.value = 0.25; lfo.connect(lg); lg.connect(breath.gain);
+    const bp = actx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 3;
+    const hg = actx.createGain(); hg.gain.value = 0;
+    const pan = actx.createStereoPanner(); pan.pan.value = v.pan;
+    [o1, o2, o3].forEach(o => { o.frequency.value = v.f0; });
+    o1.detune.value = v.detune; o2.detune.value = v.detune;
+    o1.connect(g1); o2.connect(g2); o3.connect(g3); g1.connect(lp); g2.connect(lp); g3.connect(lp);
+    lp.connect(vg); vg.connect(breath); breath.connect(pan); pan.connect(bus);
+    noiseSrc.connect(bp); bp.connect(hg); hg.connect(pan);
+    [o1, o2, o3, lfo].forEach(o => o.start());
+    v.node = { o1, o2, o3, g1, g2, g3, lp, vg, bp, hg, lfo, pan };
+  });
+}
+function teardown(n) {
+  const t = actx.currentTime;
+  n.vg.gain.setTargetAtTime(0, t, 0.2); n.hg.gain.setTargetAtTime(0, t, 0.2);
+  setTimeout(() => { [n.o1, n.o2, n.o3, n.lfo].forEach(o => { try { o.stop(); } catch (e) {} }); try { noiseSrc.disconnect(n.bp); } catch (e) {} n.pan.disconnect(); }, 1200);
+}
+function updateAudio() {
+  const t = actx.currentTime, tc = 0.4;
+  let alive = 0, wsum = 0;
+  for (const v of S.voices) {
+    const st = soundOf(v), n = v.node; if (!n) continue;
+    const f = v.f0 * st.pm;
+    n.o1.frequency.setTargetAtTime(f, t, tc); n.o2.frequency.setTargetAtTime(f, t, tc);
+    n.o3.frequency.setTargetAtTime(f * Math.pow(2, (8 + 35 * st.partner) / 1200), t, tc);
+    n.g1.gain.setTargetAtTime(1 - 0.6 * v.n * st.saw, t, tc);
+    n.g2.gain.setTargetAtTime((0.12 + 0.5 * v.n) * st.saw, t, tc);
+    n.g3.gain.setTargetAtTime(0.4 * st.partner, t, tc);
+    n.lp.frequency.setTargetAtTime(clamp(v.cut * st.cut, 90, 9000), t, tc);
+    n.vg.gain.setTargetAtTime(v.w * st.g, t, tc);
+    n.hg.gain.setTargetAtTime(v.w * st.hiss * 2.4, t, tc);
+    n.bp.frequency.setTargetAtTime(Math.min(8000, f * 6), t, tc);
+    alive += v.share * health(v);
+    wsum += v.share;
+  }
+  const density = clamp(S.counted.length / 300, 0.15, 1);
+  const life = wsum ? alive / wsum : 0;
+  shimmerLevel.gain.setTargetAtTime(0.7 * density * (0.1 + 0.9 * life), t, 1.5);
+}
+
+/* ---------- loop ---------- */
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (S && playing) {
+    for (const v of S.voices) step(v, dt * speed);
+    acc += dt;
+    if (acc > 0.09) { acc = 0; renderImage(); if (actx) updateAudio(); }
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- screens and controls ---------- */
+const landing = $('#landing'), stage = $('#stage'), tools = $('#tools'), note = $('#note'), file = $('#file');
+const about = $('#about'), muteBtn = $('#mute');
+let muted = false, toolsTimer = null;
+const say = msg => { note.textContent = msg || ''; };
+const UNREADABLE = 'That file couldn’t be read. Use a JPEG or PNG. iPhone photos in HEIC need converting first.';
+
+// Browsers only allow sound after a click, so the audio starts on the click that opens the picker.
+function ensureAudio() {
+  try {
+    if (!actx) initAudio();
+    if (actx.state !== 'running') actx.resume();
+  } catch (e) { say('Sound couldn’t start in this browser. Try Chrome or Safari.'); }
+}
+function soundUp() { if (actx) master.gain.setTargetAtTime(muted ? 0 : 0.9, actx.currentTime, 0.8); }
+function pickPhoto() { ensureAudio(); file.value = ''; file.click(); }
+
+function showTools() {
+  if (tools.hidden) return;
+  tools.classList.add('show');
+  clearTimeout(toolsTimer);
+  toolsTimer = setTimeout(() => tools.classList.remove('show'), 2500);
+}
+
+async function loadFile(f) {
+  if (!f) return;
+  if (f.type && !/^image\/(jpeg|png|webp|gif|avif)$/.test(f.type)) { say(UNREADABLE); return; }
+  say('Counting greens…');
+  let bmp;
+  try { bmp = await createImageBitmap(f); } catch (e) { say(UNREADABLE); return; }
+  await new Promise(r => setTimeout(r, 40)); // let the message show before the count runs
+  playing = false;
+  analyse(bmp);
+  if (!S.voices.length) {
+    // Back to the start screen: nothing green to count.
+    if (actx) master.gain.setTargetAtTime(0, actx.currentTime, 0.4);
+    landing.hidden = false; stage.hidden = true; tools.hidden = true; $('#title').hidden = false;
+    say('No greens in this one. Try another photo.');
+    return;
+  }
+  say('');
+  landing.hidden = true; stage.hidden = false; tools.hidden = false; $('#title').hidden = true;
+  playing = true;
+  ensureAudio();
+  soundUp();
+  if (actx && actx.state !== 'running') say('Click anywhere to hear it.');
+  showTools();
+}
+
+$('#choose').addEventListener('click', pickPhoto);
+$('#newPhoto').addEventListener('click', pickPhoto);
+file.addEventListener('change', e => loadFile(e.target.files[0]));
+muteBtn.addEventListener('click', () => {
+  muted = !muted;
+  muteBtn.setAttribute('aria-pressed', String(muted));
+  muteBtn.textContent = muted ? 'sound on' : 'sound off';
+  soundUp();
+});
+
+// A dropped photo has no click to start sound with, so the next click anywhere does it.
+document.addEventListener('click', () => {
+  if (S && actx && actx.state !== 'running') actx.resume().then(() => { if (note.textContent === 'Click anywhere to hear it.') say(''); });
+});
+
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging');
+  if (e.dataTransfer && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+
+['pointermove', 'pointerdown', 'keydown', 'touchstart'].forEach(ev => window.addEventListener(ev, showTools, { passive: true }));
+
+$('#aboutBtn').addEventListener('click', () => { about.hidden = false; $('#aboutClose').focus(); });
+$('#aboutClose').addEventListener('click', () => { about.hidden = true; $('#aboutBtn').focus(); });
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && !about.hidden) { about.hidden = true; $('#aboutBtn').focus(); } });
+
+requestAnimationFrame(frame);
+})();
+</script>
+</html>
