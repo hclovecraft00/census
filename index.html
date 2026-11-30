@@ -54,6 +54,8 @@ h1[hidden]{display:block;visibility:hidden}
   font-size:15px;opacity:0;transition:opacity .6s}
 .tools.show,.tools:focus-within{opacity:1}
 .tools button{color:var(--faint);font-style:italic}
+.tools.recording{opacity:1}
+.tools.recording #rec{color:var(--bone);font-variant-numeric:tabular-nums}
 .tools button:hover,.tools button:focus-visible{color:var(--bone)}
 .tools[hidden]{display:none}
 
@@ -87,6 +89,7 @@ h1[hidden]{display:block;visibility:hidden}
 <div class="tools" id="tools" hidden>
   <button type="button" id="newPhoto">new photo</button>
   <button type="button" id="mute" aria-pressed="false">sound off</button>
+  <button type="button" id="rec">record</button>
 </div>
 <p id="note" aria-live="polite"></p>
 
@@ -344,7 +347,7 @@ function renderImage() {
   pctx.putImageData(out, 0, 0);
 }
 /* ---------- audio ---------- */
-let actx = null, master, bus, verb, verbWet, forest, noiseBuf, noiseSrc, shimmerLevel;
+let actx = null, master, speaker, recDest, bus, verb, verbWet, forest, noiseBuf, noiseSrc, shimmerLevel;
 let forestNodes = [], forestFed = [];
 function makeNoise(ctx) {
   const b = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate), ch = b.getChannelData(0);
@@ -360,7 +363,10 @@ function initAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   actx = new AC();
   const comp = actx.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 4;
-  master = actx.createGain(); master.gain.value = 0; master.connect(comp); comp.connect(actx.destination);
+  master = actx.createGain(); master.gain.value = 0; master.connect(comp);
+  // speaker is what you hear (sound off mutes it); recDest feeds recordings, so videos keep their sound either way.
+  speaker = actx.createGain(); comp.connect(speaker); speaker.connect(actx.destination);
+  recDest = actx.createMediaStreamDestination(); comp.connect(recDest);
   verb = makeVerb(actx); verbWet = actx.createGain(); verbWet.gain.value = 0.45; verb.connect(verbWet); verbWet.connect(master);
   bus = actx.createGain(); bus.gain.value = 0.7; bus.connect(master); bus.connect(verb);
   noiseBuf = makeNoise(actx);
@@ -501,7 +507,11 @@ function ensureAudio() {
     if (actx.state !== 'running') actx.resume();
   } catch (e) { say('Sound couldn’t start in this browser. Try Chrome or Safari.'); }
 }
-function soundUp() { if (actx) master.gain.setTargetAtTime(muted ? 0 : 0.9, actx.currentTime, 0.8); }
+function soundUp() {
+  if (!actx) return;
+  master.gain.setTargetAtTime(0.9, actx.currentTime, 0.8);
+  speaker.gain.setTargetAtTime(muted ? 0 : 1, actx.currentTime, 0.3);
+}
 function pickPhoto() { ensureAudio(); file.value = ''; file.click(); }
 
 function showTools() {
@@ -517,6 +527,8 @@ async function loadFile(f) {
   say('Counting greens…');
   let bmp;
   try { bmp = await createImageBitmap(f); } catch (e) { say(UNREADABLE); return; }
+  if (rec) stopRecording(); // a new photo ends and saves any recording of the old one
+  lastBitmap = bmp;
   await new Promise(r => setTimeout(r, 40)); // let the message show before the count runs
   playing = false;
   analyse(bmp);
@@ -535,6 +547,54 @@ async function loadFile(f) {
   if (actx && actx.state !== 'running') say('Click anywhere to hear it.');
   showTools();
 }
+
+/* ---------- saving video ----------
+   Record restarts the photo from its first moment (the same photo always unfolds
+   the same way), then captures the photo and its sound until stop and save. */
+let lastBitmap = null, rec = null, recChunks = [], recType = '', recStart = 0, recTimer = null;
+const recBtn = $('#rec');
+const VIDEO_TYPES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4',
+  'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+const clockText = ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+function startRecording() {
+  if (!lastBitmap) return;
+  if (!window.MediaRecorder || !photo.captureStream) { say('This browser can’t save video. Try Chrome or Safari.'); return; }
+  ensureAudio();
+  analyse(lastBitmap); playing = true; soundUp();
+  const tracks = [...photo.captureStream(30).getVideoTracks()];
+  if (recDest) tracks.push(...recDest.stream.getAudioTracks());
+  recType = VIDEO_TYPES.find(t => MediaRecorder.isTypeSupported(t)) || '';
+  try {
+    rec = new MediaRecorder(new MediaStream(tracks), recType ? { mimeType: recType, videoBitsPerSecond: 8000000, audioBitsPerSecond: 192000 } : {});
+  } catch (e) { rec = null; say('This browser can’t save video. Try Chrome or Safari.'); return; }
+  recChunks = [];
+  rec.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
+  rec.onstop = saveRecording;
+  rec.start(1000);
+  recStart = performance.now();
+  tools.classList.add('recording');
+  const tick = () => { recBtn.textContent = 'stop and save · ' + clockText(performance.now() - recStart); };
+  tick(); recTimer = setInterval(tick, 500);
+}
+function stopRecording() {
+  clearInterval(recTimer);
+  if (rec && rec.state !== 'inactive') rec.stop();
+}
+function saveRecording() {
+  const type = ((rec && rec.mimeType) || recType || 'video/webm').split(';')[0];
+  const ext = type.includes('mp4') ? 'mp4' : 'webm';
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  const name = `census-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${ext}`;
+  const url = URL.createObjectURL(new Blob(recChunks, { type }));
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  rec = null; recChunks = [];
+  tools.classList.remove('recording'); recBtn.textContent = 'record';
+  say('Saved ' + name); setTimeout(() => { if (note.textContent === 'Saved ' + name) say(''); }, 4000);
+}
+recBtn.addEventListener('click', () => { if (rec) stopRecording(); else startRecording(); });
 
 $('#choose').addEventListener('click', pickPhoto);
 $('#newPhoto').addEventListener('click', pickPhoto);
